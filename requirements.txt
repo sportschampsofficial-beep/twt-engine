@@ -1,0 +1,9 @@
+# Runtime ---------------------------------------------------------------
+aiohttp>=3.9,<4          # async HTTP for DexScreener + Telegram Bot API
+twscrape>=0.12           # cookie-session X/Twitter web GraphQL scraper (free)
+PyYAML>=6.0              # config/settings.yaml
+python-dotenv>=1.0       # .env loading
+
+# Dev / tests -------------------------------------------------------------
+pytest>=8.0
+pytest-asyncio>=0.23

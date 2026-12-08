@@ -1,0 +1,68 @@
+# =============================================================================
+# twt-meme-engine runtime settings
+# All durations are in seconds unless stated otherwise.
+# =============================================================================
+
+twitter:
+  poll_interval_seconds: 60          # full cycle over every target handle
+  tweets_per_poll: 20                # newest N tweets fetched per handle
+  max_concurrent_requests: 2         # parallel profile fetches (keep low!)
+  jitter_seconds: 8                  # random spread between requests (anti-pattern detection)
+  include_retweets: false
+  include_replies: true
+  include_quoted_text: true          # also scan text of the quoted tweet
+  skip_existing_on_start: true       # first poll only marks tweets as seen (no alerts on old tweets)
+  max_tweet_age_minutes: 30          # ignore tweets older than this
+  backoff:
+    base_seconds: 30                 # first retry delay after an error
+    max_seconds: 1800                # cap (30 min)
+    rate_limit_pause_seconds: 900    # global pause after a 429 / "rate limit" error
+
+parser:
+  max_candidates_per_tweet: 5        # hard cap on tokens evaluated per tweet
+  resolve_tickers_when_ca_present: false  # if a CA is in the tweet, skip cashtag lookups
+  token_cooldown_seconds: 600        # same token from several tweets -> only one alert per window
+  ignored_tickers:                   # majors / fiat — never treated as meme signals
+    - USD
+    - USDT
+    - USDC
+    - BTC
+    - ETH
+    - SOL
+    - BNB
+    - XRP
+
+safety:
+  min_liquidity_usd: 3000            # hard reject below this
+  require_pair_address: true         # pair must expose a pair address
+  require_price: true                # must have a USD price (needed for UP/DOWN evaluation)
+  min_m5_volume_usd: 500             # FOMO check: 5-min volume ...
+  min_m5_txns: 10                    # ... OR 5-min buy+sell count must clear this
+  spike_multiplier: 2.0              # m5 volume vs avg 5-min slice of the last hour -> "spike" flag
+  require_spike: false               # true = hard reject when no spike is detected
+  min_fdv_usd: 0                     # 0 disables
+  max_fdv_usd: 0                     # 0 disables (e.g. 50000000 to skip already-pumped tokens)
+  max_pair_age_hours: 0              # 0 disables (e.g. 72 to only allow fresh launches)
+  allowed_chains: []                 # e.g. [solana, base, ethereum, bsc]; empty = all
+
+dexscreener:
+  base_url: https://api.dexscreener.com
+  timeout_seconds: 10
+  max_retries: 3
+  requests_per_minute: 250           # free tier allows ~300/min on these endpoints
+
+evaluator:
+  evaluation_delay_minutes: 15       # signal age before it gets an UP/DOWN verdict
+  scan_interval_seconds: 60          # how often the daemon looks for due signals
+  threshold_pct: 2.0                 # >= +2% POSITIVE, <= -2% NEGATIVE, else NEUTRAL
+  max_attempts: 5                    # price fetch attempts before giving up
+  dead_token_is_negative: true       # no pairs left after max_attempts -> NEGATIVE (-100%)
+  notify_outcomes: true              # send a Telegram follow-up with the verdict
+
+storage:
+  db_path: data/signals.db
+  csv_path: data/signals.csv
+
+engine:
+  worker_count: 3                    # concurrent tweet-processing workers
+  queue_maxsize: 1000

@@ -1,0 +1,10 @@
+{
+  "_comment": "X handles to monitor (without @). Keep the list small: every handle costs one request per poll cycle.",
+  "handles": [
+    "elonmusk",
+    "cobie",
+    "blknoiz06",
+    "MustStopMurad",
+    "ansem"
+  ]
+}

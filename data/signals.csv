@@ -1,0 +1,1 @@
+event,signal_id,timestamp,tweet_id,influencer_handle,tweet_text,token_symbol,contract_address,chain_id,pair_address,detection_type,liquidity_usd,entry_price_usd,evaluation_timestamp,eval_price_usd,price_change_pct,outcome,notes,dex_url
