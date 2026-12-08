@@ -134,88 +134,26 @@ CSV_COLUMNS: list[str] = [
     "dex_url",
 ]
 
-def _fmt_price(v: float | None) -> str:
-    if v is None:
-        return "n/a"
-    if v >= 1:
-        return f"${v:,.4f}"
-    return f"${v:.10f}".rstrip("0").rstrip(".") if v >= 1e-10 else f"${v:.3e}"
+def render_text_report(records: list["SignalRecord"]) -> str:
+    """Clean plain-text log, newest first. Per signal::
 
+        2026-12-08 16:43 UTC | $BONK | POSITIVE
+        "this one is going to send ..."
 
-def _fmt_money(v: float | None) -> str:
-    if v is None:
-        return "n/a"
-    for div, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
-        if abs(v) >= div:
-            return f"${v / div:.1f}{suffix}"
-    return f"${v:,.0f}"
-
-
-def _fmt_ts(ts: str | None) -> str:
-    if not ts:
-        return "n/a"
-    try:
-        return datetime.fromisoformat(ts).strftime("%Y-%m-%d %H:%M UTC")
-    except ValueError:
-        return ts
-
-
-_RESULT_LABEL = {
-    Outcome.POSITIVE.value: "UP",
-    Outcome.NEGATIVE.value: "DOWN",
-    Outcome.NEUTRAL.value: "NEUTRAL",
-    Outcome.PENDING.value: "PENDING",
-}
-
-
-def render_text_report(records: list["SignalRecord"], now: datetime | None = None) -> str:
-    """Plain-text report of all signals, newest first, with a summary header.
-
-    Pure function (no I/O) so it can be unit-tested and reused.
+    The mark is POSITIVE (went up), NEGATIVE (went down), NEUTRAL (flat) or
+    PENDING (not evaluated yet). Pure function (no I/O).
     """
-    now = now or utc_now()
-    counts = {o.value: 0 for o in Outcome}
-    for r in records:
-        counts[r.outcome] = counts.get(r.outcome, 0) + 1
-    resolved = counts["POSITIVE"] + counts["NEGATIVE"] + counts["NEUTRAL"]
-    win = f"{100 * counts['POSITIVE'] / resolved:.0f}%" if resolved else "n/a"
-    line = "=" * 78
-
-    out = [
-        "TWT-MEME-ENGINE  SIGNAL LOG",
-        f"Last updated: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}",
-        f"Total {len(records)} | UP {counts['POSITIVE']} | DOWN {counts['NEGATIVE']} | "
-        f"NEUTRAL {counts['NEUTRAL']} | PENDING {counts['PENDING']} | Win rate {win}",
-        line,
-    ]
     if not records:
-        out += ["", "No signals recorded yet."]
+        return "No signals yet.\n"
+    blocks: list[str] = []
     for r in sorted(records, key=lambda x: x.id, reverse=True):
-        label = _RESULT_LABEL.get(r.outcome, r.outcome)
-        if r.outcome == Outcome.PENDING.value:
-            result = "PENDING (waiting for evaluation)"
-        else:
-            pct = f"{r.price_change_pct:+.2f}%" if r.price_change_pct is not None else "n/a"
-            result = (f"{label} {pct}  (price {_fmt_price(r.eval_price_usd)} "
-                      f"at {_fmt_ts(r.evaluation_timestamp)})")
-            if r.notes:
-                result += f"  [{r.notes}]"
-        detected = "Direct CA" if r.detection_type == "DIRECT_CA" else "Ticker match"
+        try:
+            when = datetime.fromisoformat(r.timestamp).strftime("%Y-%m-%d %H:%M UTC")
+        except ValueError:
+            when = r.timestamp
         tweet = " ".join(r.tweet_text.split())
-        if len(tweet) > 200:
-            tweet = tweet[:199] + "..."
-        out += [
-            "",
-            f"#{r.id}  {_fmt_ts(r.timestamp)}  @{r.influencer_handle}  "
-            f"${r.token_symbol} ({r.chain_id or '?'})  {detected}",
-            f"    CA:        {r.contract_address}",
-            f"    Entry:     {_fmt_price(r.entry_price_usd)}   Liquidity: {_fmt_money(r.liquidity_usd)}",
-            f"    Result:    {result}",
-            f"    Tweet:     https://x.com/{r.influencer_handle}/status/{r.tweet_id}",
-            f"    Text:      {tweet}",
-            f"    Chart:     {r.dex_url or 'n/a'}",
-        ]
-    return "\n".join(out) + "\n"
+        blocks.append(f"{when} | ${r.token_symbol} | {r.outcome}\n\"{tweet}\"")
+    return "\n\n".join(blocks) + "\n"
 
 
 _SCHEMA = """

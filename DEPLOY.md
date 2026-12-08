@@ -156,10 +156,17 @@ scp -i ~/Downloads/ssh-key-2026-12-08.key ubuntu@YOUR.PUBLIC.IP:twt-engine/data/
 
 ## Get the signals on your laptop (auto-updating text file)
 
-The server writes a readable report to `data/signals.txt`. Each signal shows the time, account,
-token, contract address, entry price, liquidity, the UP/DOWN result, and the tweet and chart links,
-with a summary (win rate and so on) at the top. The `laptop/` folder has scripts that copy it, plus
-`signals.csv` for Excel, to your laptop **every 5 minutes**.
+The server keeps a simple log in `data/signals.txt`, newest first. Each signal looks like this:
+
+```
+2026-12-08 16:47 UTC | $BONK | POSITIVE
+"$BONK is about to send DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+```
+
+The mark is **POSITIVE** (price went up), **NEGATIVE** (went down), **NEUTRAL** (stayed flat) or
+**PENDING** (not checked yet). The `laptop/` folder has scripts that copy it to your laptop
+**every 5 minutes**, together with `signals.csv`, which has full details (price, contract address,
+%) for Excel.
 
 First, download the repo to your laptop: on GitHub, **Code → Download ZIP**, then unzip it.
 

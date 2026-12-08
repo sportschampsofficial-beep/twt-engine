@@ -103,7 +103,7 @@ Full step-by-step guide: **`DEPLOY.md`** (free Oracle Cloud server, or Docker).
   mounted as a volume.
 
 **Laptop copy of signals:** the tracker rewrites `storage.txt_path` (`data/signals.txt`, a
-readable report produced by `render_text_report`) after every signal and evaluation. It writes
+plain log produced by `render_text_report`: one `time | $SYMBOL | OUTCOME` line plus the quoted tweet per signal, newest first) after every signal and evaluation. It writes
 to a temporary file and then renames it, so readers never see a half-written file.
 `laptop/sync-signals.ps1` (Windows Task Scheduler) and `laptop/sync-signals.sh` (cron) pull it
 plus the CSV every 5 minutes with scp (`-Install` / `--install`).
