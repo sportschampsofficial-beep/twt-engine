@@ -91,6 +91,26 @@ python -m src.storage.tracker export data/snapshot.csv   # one row per signal
 `LOG_LEVEL=DEBUG` in `.env` gives detailed logs. Stop with Ctrl+C; the engine drains the
 queue (up to 30 s) before it exits.
 
+## Running 24/7 (production)
+
+Full step-by-step guide: **`DEPLOY.md`** (free Oracle Cloud server, or Docker).
+
+- `deploy/install.sh`: one-command Ubuntu installer. Sets up the venv, runs the tests and
+  installs + enables the `twt-engine` systemd service (`Restart=always`, starts on boot).
+- `deploy/update.sh`: `git pull`, reinstall requirements, run the tests, restart the service.
+- `deploy/twt-engine.service`: unit template (`__USER__` / `__DIR__` filled in by the installer).
+- `Dockerfile` + `docker-compose.yml`: alternative, `restart: unless-stopped`, with `./data`
+  mounted as a volume.
+
+**Health monitoring** (`Engine._monitor`, settings under `engine:`). On Telegram it sends:
+- a message on every (re)start (`startup_message`);
+- a heartbeat every `heartbeat_hours` (6), with uptime, minutes since the last successful X
+  read, failing handles and 24 h signal counts and win rate;
+- a one-time **"X feed is DOWN"** alert when X has not been read for `stale_alert_minutes` (30),
+  usually because cookies expired, and a recovery message when it works again.
+
+The watcher keeps `last_success_at`, `last_error` and `tweets_emitted` for this.
+
 ## Evaluation interval settings (`config/settings.yaml → evaluator`)
 
 | Key | Default | Meaning |
@@ -146,7 +166,7 @@ pytest -k outcome -v
 - `tests/test_parser.py`: CA / cashtag extraction and false-positive guards
 - `tests/test_safety.py`: gatekeeper rules, DexScreener JSON parsing, pair selection
 - `tests/test_tracker.py`: SQLite/CSV logging, `compute_outcome`, evaluator daemon logic
-- `tests/test_pipeline.py`: watcher dedup and backoff, end-to-end processor, Telegram formatting
+- `tests/test_pipeline.py`: watcher dedup and backoff, end-to-end processor, Telegram formatting, health monitor
 
 `pytest.ini` sets `asyncio_mode = auto` and `pythonpath = .`.
 

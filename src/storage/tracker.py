@@ -330,6 +330,18 @@ class SignalTracker:
             "by_handle": [dict(r) for r in handles],
         }
 
+    def _window_sync(self, since_iso: str) -> dict[str, int]:
+        row = self._conn.execute(
+            """SELECT COUNT(*),
+                      COALESCE(SUM(outcome = 'POSITIVE'), 0),
+                      COALESCE(SUM(outcome = 'NEGATIVE'), 0),
+                      COALESCE(SUM(outcome = 'NEUTRAL'), 0),
+                      COALESCE(SUM(outcome = 'PENDING'), 0)
+               FROM signals WHERE timestamp >= ?""", (since_iso,),
+        ).fetchone()
+        return dict(zip(("total", "positive", "negative", "neutral", "pending"),
+                        (int(x) for x in row)))
+
     # ------------------------------------------------------------------ #
     # Public async API
     # ------------------------------------------------------------------ #
@@ -392,6 +404,10 @@ class SignalTracker:
 
     async def all_signals(self) -> list[SignalRecord]:
         return await self._run(self._all_sync)
+
+    async def window_stats(self, since: datetime) -> dict[str, int]:
+        """Outcome counts for signals created at or after ``since``."""
+        return await self._run(self._window_sync, iso(since))
 
     async def stats(self) -> dict[str, Any]:
         return await self._run(self._stats_sync)

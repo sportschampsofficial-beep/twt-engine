@@ -1,0 +1,32 @@
+# systemd unit for twt-meme-engine.
+# deploy/install.sh fills in __USER__ and __DIR__ and installs this to
+# /etc/systemd/system/twt-engine.service. Manage it with:
+#   sudo systemctl status twt-engine
+#   sudo systemctl restart twt-engine
+#   journalctl -u twt-engine -f
+[Unit]
+Description=twt-meme-engine (X -> meme-coin signal engine)
+Wants=network-online.target
+After=network-online.target
+# Never give up restarting, however many times it crashes.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/.venv/bin/python -u __DIR__/src/engine.py
+# Restart on crash, on exit, after reboots – always.
+Restart=always
+RestartSec=30
+# SIGTERM -> graceful shutdown (engine drains its queue for up to 30 s).
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Environment=PYTHONUNBUFFERED=1
+# Light hardening.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -134,6 +134,9 @@ class FakeNotifier:
         self.sent.append(text)
         return True
 
+    async def close(self):
+        pass
+
 
 def _processor(tracker, pair):
     n = FakeNotifier()
@@ -199,3 +202,58 @@ def test_alert_contains_required_parts():
     assert not re.search(r"(?<!\\)[.!\-=+|{}#>()]", stripped)
     assert len(re.findall(r"(?<!\\)\*", stripped)) % 2 == 0
     assert len(re.findall(r"(?<!\\)_", stripped)) % 2 == 0
+
+
+# --------------------------------------------------------------------------- #
+# 24/7 health monitor
+# --------------------------------------------------------------------------- #
+async def test_monitor_startup_stale_recovery_and_heartbeat(tmp_path):
+    from src.engine import Engine
+
+    settings = {
+        "storage": {"db_path": str(tmp_path / "m.db"), "csv_path": str(tmp_path / "m.csv")},
+        "engine": {"heartbeat_hours": 1e-9, "stale_alert_minutes": 30},
+    }
+    eng = Engine(settings, ["alpha"], FakeSource(), dry_run=True, accounts=2)
+    notifier = FakeNotifier()
+    eng.notifier = notifier
+    # Last good X fetch 2 hours ago -> feed is stale on the first tick.
+    eng.watcher.last_success_at = datetime.now(timezone.utc) - timedelta(hours=2)
+
+    ticks = iter([False, "recover", False, True])
+
+    async def fake_sleep(_seconds):
+        step = next(ticks)
+        if step == "recover":
+            eng.watcher.last_success_at = datetime.now(timezone.utc)
+            return False
+        return step
+
+    eng._sleep_or_stop = fake_sleep
+    await asyncio.wait_for(eng._monitor(), timeout=5)
+    await eng.aclose()
+
+    text = "\n".join(notifier.sent)
+    assert "is online" in notifier.sent[0]
+    assert "2 account" in notifier.sent[0]
+    assert "X feed is DOWN" in text
+    assert "X feed recovered" in text
+    assert "Heartbeat" in text
+    # The stale alert fires once, not on every tick.
+    assert text.count("X feed is DOWN") == 1
+
+
+async def test_window_stats(tmp_path):
+    from src.storage.tracker import Signal
+
+    t = SignalTracker(tmp_path / "w.db", tmp_path / "w.csv")
+    try:
+        old = (datetime.now(timezone.utc) - timedelta(days=3)).replace(microsecond=0).isoformat()
+        await t.record_signal(Signal("1", "a", "x", "AAA", "ca1", 1.0, timestamp=old))
+        rec = await t.record_signal(Signal("2", "a", "x", "BBB", "ca2", 1.0))
+        await t.evaluate_signal(rec, 1.5)
+        await t.record_signal(Signal("3", "a", "x", "CCC", "ca3", 1.0))
+        w = await t.window_stats(datetime.now(timezone.utc) - timedelta(hours=24))
+        assert w == {"total": 2, "positive": 1, "negative": 0, "neutral": 0, "pending": 1}
+    finally:
+        t.close()

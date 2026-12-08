@@ -1,0 +1,15 @@
+# docker compose up -d --build     -> start in background, restarts forever
+# docker compose logs -f           -> live logs
+# docker compose down              -> stop
+services:
+  engine:
+    build: .
+    container_name: twt-engine
+    restart: unless-stopped        # survives crashes and server reboots
+    env_file: .env
+    volumes:
+      - ./data:/app/data           # SQLite DB, CSV log, twscrape account pool persist here
+      - ./config:/app/config:ro    # edit targets/settings without rebuilding (restart to apply)
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

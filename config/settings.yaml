@@ -66,3 +66,7 @@ storage:
 engine:
   worker_count: 3                    # concurrent tweet-processing workers
   queue_maxsize: 1000
+  # --- 24/7 health monitoring (Telegram) -------------------------------------
+  startup_message: true              # "engine is online" ping on every (re)start
+  heartbeat_hours: 6                 # periodic "still alive" summary; 0 disables
+  stale_alert_minutes: 30            # alert if X can't be read this long (dead cookies); 0 disables

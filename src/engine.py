@@ -29,6 +29,7 @@ import os
 import signal
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +46,12 @@ from src.intelligence.evaluator import EvaluatorConfig, OutcomeEvaluator  # noqa
 from src.intelligence.safety import SafetyConfig, SafetyGate, SafetyVerdict  # noqa: E402
 from src.notifications.telegram import (  # noqa: E402
     TelegramNotifier,
+    format_heartbeat,
     format_outcome_update,
+    format_recovered,
     format_signal_alert,
+    format_stale_alert,
+    format_startup,
 )
 from src.storage.tracker import Signal, SignalRecord, SignalTracker  # noqa: E402
 from src.twitter.parser import DetectionType, TokenCandidate, parse_tweet  # noqa: E402
@@ -238,8 +243,10 @@ class SignalProcessor:
 # --------------------------------------------------------------------------- #
 class Engine:
     def __init__(self, settings: dict[str, Any], handles: list[str],
-                 source: TweetSource, *, dry_run: bool = False) -> None:
+                 source: TweetSource, *, dry_run: bool = False, accounts: int = 0) -> None:
         self.settings = settings
+        self.dry_run = dry_run
+        self.accounts = accounts
         storage = settings.get("storage", {}) or {}
         dex_cfg = settings.get("dexscreener", {}) or {}
         eng_cfg = settings.get("engine", {}) or {}
@@ -268,6 +275,10 @@ class Engine:
             maxsize=int(eng_cfg.get("queue_maxsize", 1000))
         )
         self.worker_count = max(1, int(eng_cfg.get("worker_count", 3)))
+        # 24/7 health monitoring (0 disables each feature).
+        self.heartbeat_hours = float(eng_cfg.get("heartbeat_hours", 6))
+        self.stale_alert_minutes = float(eng_cfg.get("stale_alert_minutes", 30))
+        self.startup_message = bool(eng_cfg.get("startup_message", True))
         self.source = source
         self.watcher = TwitterWatcher(
             handles, source, self.tracker, self.queue,
@@ -284,6 +295,67 @@ class Engine:
 
     async def _notify_outcome(self, rec: SignalRecord) -> None:
         await self.notifier.send(format_outcome_update(rec, self.eval_cfg.evaluation_delay_minutes))
+
+    async def _sleep_or_stop(self, seconds: float) -> bool:
+        """Sleep up to ``seconds``; returns True if a stop was requested."""
+        try:
+            await asyncio.wait_for(self.stop.wait(), timeout=seconds)
+            return True
+        except asyncio.TimeoutError:
+            return False
+
+    async def _monitor(self) -> None:
+        """Startup ping, periodic heartbeat and stale-X-feed alerting.
+
+        Runs once a minute. The stale alert fires once when no X fetch has
+        succeeded for ``stale_alert_minutes`` (typically: cookies expired or
+        the burner got locked) and a recovery message is sent when it heals.
+        """
+        started = datetime.now(timezone.utc)
+        if self.startup_message:
+            await self.notifier.send(format_startup(
+                handles=len(self.watcher.handles), accounts=self.accounts,
+                eval_delay_minutes=self.eval_cfg.evaluation_delay_minutes,
+                dry_run_note="dry-run: alerts are logged only" if self.dry_run else "",
+            ))
+        next_beat = (started + timedelta(hours=self.heartbeat_hours)
+                     if self.heartbeat_hours > 0 else None)
+        stale_since: datetime | None = None
+
+        while not await self._sleep_or_stop(60):
+            now = datetime.now(timezone.utc)
+            try:
+                # --- stale feed detection ------------------------------------
+                if self.stale_alert_minutes > 0:
+                    mins = self.watcher.minutes_since_success()
+                    # Never succeeded: measure from start-up instead.
+                    age = mins if mins is not None else (now - started).total_seconds() / 60
+                    if age >= self.stale_alert_minutes and stale_since is None:
+                        stale_since = now - timedelta(minutes=age)
+                        log.error("X feed stale for %.0f min – alerting", age)
+                        await self.notifier.send(format_stale_alert(mins, self.watcher.last_error))
+                    elif mins is not None and mins < 5 and stale_since is not None:
+                        down = (now - stale_since).total_seconds() / 60
+                        log.info("X feed recovered after %.0f min", down)
+                        await self.notifier.send(format_recovered(down))
+                        stale_since = None
+
+                # --- heartbeat ------------------------------------------------
+                if next_beat is not None and now >= next_beat:
+                    window_h = max(24.0, self.heartbeat_hours)
+                    window = await self.tracker.window_stats(now - timedelta(hours=window_h))
+                    await self.notifier.send(format_heartbeat(
+                        uptime_hours=(now - started).total_seconds() / 3600,
+                        window_hours=window_h,
+                        window=window,
+                        minutes_since_success=self.watcher.minutes_since_success(),
+                        failing_handles=self.watcher.failing_handles(),
+                        rate_limited=self.watcher.is_rate_limit_paused(),
+                        tweets_seen=self.watcher.tweets_emitted,
+                    ))
+                    next_beat = now + timedelta(hours=self.heartbeat_hours)
+            except Exception:
+                log.exception("Monitor iteration failed")
 
     async def _worker(self, idx: int) -> None:
         while True:
@@ -315,6 +387,7 @@ class Engine:
         daemons = [
             asyncio.create_task(self.watcher.run(self.stop), name="twitter-watcher"),
             asyncio.create_task(self.evaluator.run(self.stop), name="outcome-evaluator"),
+            asyncio.create_task(self._monitor(), name="health-monitor"),
         ]
         log.info("Engine running – %d handle(s), %d worker(s). Ctrl+C to stop.",
                  len(self.watcher.handles), self.worker_count)
@@ -398,7 +471,7 @@ async def amain(argv: list[str] | None = None) -> int:
         log.error("No active X accounts in the pool – check your auth_token / ct0 cookies")
         return 1
 
-    engine = Engine(settings, handles, source, dry_run=args.dry_run)
+    engine = Engine(settings, handles, source, dry_run=args.dry_run, accounts=active)
     await engine.run()
     return 0
 

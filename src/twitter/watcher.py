@@ -254,6 +254,27 @@ class TwitterWatcher:
         self._state: dict[str, _HandleState] = {h: _HandleState() for h in self.handles}
         self._global_pause_until = 0.0
         self._sem = asyncio.Semaphore(max(1, self.config.max_concurrent_requests))
+        # Health tracking (read by the engine's heartbeat / stale-feed alert).
+        self.started_at = datetime.now(timezone.utc)
+        self.last_success_at: datetime | None = None
+        self.last_error: str | None = None
+        self.tweets_emitted = 0
+
+    # ------------------------------------------------------------------ #
+    # Health
+    # ------------------------------------------------------------------ #
+    def failing_handles(self) -> list[str]:
+        """Handles whose most recent poll(s) failed."""
+        return [h for h, st in self._state.items() if st.failures > 0]
+
+    def is_rate_limit_paused(self) -> bool:
+        return time.monotonic() < self._global_pause_until
+
+    def minutes_since_success(self) -> float | None:
+        """Minutes since any handle was fetched OK (None = never succeeded)."""
+        if self.last_success_at is None:
+            return None
+        return (datetime.now(timezone.utc) - self.last_success_at).total_seconds() / 60
 
     # ------------------------------------------------------------------ #
     # Backoff
@@ -267,6 +288,7 @@ class TwitterWatcher:
     def _register_failure(self, handle: str, exc: Exception) -> None:
         st = self._state[handle]
         st.failures += 1
+        self.last_error = f"{type(exc).__name__}: {exc}"[:300]
         delay = self._backoff_delay(st.failures)
         st.next_allowed = time.monotonic() + delay
         if isinstance(exc, RateLimitedError):
@@ -318,6 +340,7 @@ class TwitterWatcher:
                 return 0
 
         st.failures = 0
+        self.last_success_at = datetime.now(timezone.utc)
         new = [t for t in tweets if t.tweet_id not in self.seen]
         # Second-level dedup against SQLite (survives restarts / cache eviction).
         fresh: list[RawTweet] = []
@@ -347,6 +370,7 @@ class TwitterWatcher:
                 t.quoted_text = ""
             await self.queue.put(t)
             emitted += 1
+        self.tweets_emitted += emitted
         if emitted:
             log.info("@%s: %d new tweet(s) queued", handle, emitted)
         return emitted

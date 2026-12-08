@@ -137,6 +137,76 @@ def format_outcome_update(rec: SignalRecord, delay_minutes: float) -> str:
     return "\n".join(lines)
 
 
+def _fmt_minutes(minutes: float | None) -> str:
+    if minutes is None:
+        return "never"
+    if minutes < 1:
+        return "just now"
+    if minutes < 90:
+        return f"{minutes:.0f} min ago"
+    return f"{minutes / 60:.1f} h ago"
+
+
+def format_startup(*, handles: int, accounts: int, eval_delay_minutes: float,
+                   dry_run_note: str = "") -> str:
+    """Sent once when the engine boots (so you know a restart happened)."""
+    lines = [
+        "✅ *twt\\-meme\\-engine is online*",
+        f"👀 Watching {handles} X handle\\(s\\) with {accounts} account\\(s\\)",
+        f"⏱ Outcomes checked after {escape_md(f'{eval_delay_minutes:g}')} min",
+    ]
+    if dry_run_note:
+        lines.append(f"_{escape_md(dry_run_note)}_")
+    return "\n".join(lines)
+
+
+def format_heartbeat(
+    *,
+    uptime_hours: float,
+    window_hours: float,
+    window: dict[str, int],
+    minutes_since_success: float | None,
+    failing_handles: list[str],
+    rate_limited: bool,
+    tweets_seen: int,
+) -> str:
+    """Periodic "still alive" summary."""
+    resolved = window.get("positive", 0) + window.get("negative", 0) + window.get("neutral", 0)
+    win = f"{100 * window.get('positive', 0) / resolved:.0f}%" if resolved else "n/a"
+    healthy = (minutes_since_success is not None and minutes_since_success < 15
+               and not rate_limited)
+    lines = [
+        f"{'💚' if healthy else '🟠'} *Heartbeat* · up {escape_md(f'{uptime_hours:.1f}')}h",
+        f"🐦 Last good X fetch: {escape_md(_fmt_minutes(minutes_since_success))}"
+        + (" · ⏸ rate\\-limited" if rate_limited else ""),
+        f"📨 New tweets processed since start: {tweets_seen}",
+        f"📊 Last {escape_md(f'{window_hours:g}')}h: {window.get('total', 0)} signals · "
+        f"🟢 {window.get('positive', 0)} 🔴 {window.get('negative', 0)} "
+        f"⚪ {window.get('neutral', 0)} ⏳ {window.get('pending', 0)} · win {escape_md(win)}",
+    ]
+    if failing_handles:
+        shown = ", ".join(f"@{h}" for h in failing_handles[:8])
+        lines.append(f"⚠️ Failing: {escape_md(shown)}")
+    return "\n".join(lines)
+
+
+def format_stale_alert(minutes_since_success: float | None, last_error: str | None) -> str:
+    """Sent when X has not been readable for a while (expired cookies / ban / outage)."""
+    lines = [
+        "🚨 *X feed is DOWN*",
+        f"No successful X fetch {escape_md(_fmt_minutes(minutes_since_success))}\\.",
+        "Most likely cause: expired or locked cookies\\. Refresh `auth_token` / `ct0` in "
+        "`.env` and restart the service\\.",
+    ]
+    if last_error:
+        lines.append(f"Last error: `{escape_code(last_error[:200])}`")
+    return "\n".join(lines)
+
+
+def format_recovered(down_minutes: float) -> str:
+    return f"✅ *X feed recovered* after {escape_md(f'{down_minutes:.0f}')} min"
+
+
 class TelegramNotifier:
     """Async Telegram sender with 429 handling and retries."""
 
