@@ -154,6 +154,39 @@ scp -i ~/Downloads/ssh-key-2026-12-08.key ubuntu@YOUR.PUBLIC.IP:twt-engine/data/
 
 ---
 
+## Get the signals on your laptop (auto-updating text file)
+
+The server writes a readable report to `data/signals.txt`. Each signal shows the time, account,
+token, contract address, entry price, liquidity, the UP/DOWN result, and the tweet and chart links,
+with a summary (win rate and so on) at the top. The `laptop/` folder has scripts that copy it, plus
+`signals.csv` for Excel, to your laptop **every 5 minutes**.
+
+First, download the repo to your laptop: on GitHub, **Code → Download ZIP**, then unzip it.
+
+**Windows**
+1. Open `laptop\sync-signals.ps1` in Notepad and set `$ServerIP` and `$KeyPath` (your Oracle key).
+2. In that folder, Shift + right-click → *Open PowerShell window here*, then run this to test it:
+   ```
+   powershell -ExecutionPolicy Bypass -File .\sync-signals.ps1
+   ```
+3. Make it automatic:
+   ```
+   powershell -ExecutionPolicy Bypass -File .\sync-signals.ps1 -Install
+   ```
+   The file is **Documents\twt-signals\signals.txt**.
+
+**Mac / Linux**
+1. Open `laptop/sync-signals.sh` and set `SERVER_IP` and `KEY_PATH`.
+2. Test it with `bash sync-signals.sh`, then run `bash sync-signals.sh --install`.
+   The file is **~/twt-signals/signals.txt**.
+
+The copy only refreshes while your laptop is on. The server keeps recording around the clock, so
+the first sync after you switch on brings everything up to date. Problems are written to
+`sync.log` in the same folder. Remove the automatic sync with `-Uninstall` (Windows) or
+`--uninstall` (Mac/Linux).
+
+---
+
 ## When you get "🚨 X feed is DOWN"
 
 X session cookies expire, or a burner gets locked. To fix it:

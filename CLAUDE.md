@@ -102,6 +102,12 @@ Full step-by-step guide: **`DEPLOY.md`** (free Oracle Cloud server, or Docker).
 - `Dockerfile` + `docker-compose.yml`: alternative, `restart: unless-stopped`, with `./data`
   mounted as a volume.
 
+**Laptop copy of signals:** the tracker rewrites `storage.txt_path` (`data/signals.txt`, a
+readable report produced by `render_text_report`) after every signal and evaluation. It writes
+to a temporary file and then renames it, so readers never see a half-written file.
+`laptop/sync-signals.ps1` (Windows Task Scheduler) and `laptop/sync-signals.sh` (cron) pull it
+plus the CSV every 5 minutes with scp (`-Install` / `--install`).
+
 **Health monitoring** (`Engine._monitor`, settings under `engine:`). On Telegram it sends:
 - a message on every (re)start (`startup_message`);
 - a heartbeat every `heartbeat_hours` (6), with uptime, minutes since the last successful X

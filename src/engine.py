@@ -251,9 +251,11 @@ class Engine:
         dex_cfg = settings.get("dexscreener", {}) or {}
         eng_cfg = settings.get("engine", {}) or {}
 
+        txt = storage.get("txt_path", "data/signals.txt")
         self.tracker = SignalTracker(
             _resolve(storage.get("db_path", "data/signals.db")),
             _resolve(storage.get("csv_path", "data/signals.csv")),
+            _resolve(txt) if txt else None,
         )
         self.dex = DexScreenerClient(
             base_url=dex_cfg.get("base_url", "https://api.dexscreener.com"),

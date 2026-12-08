@@ -134,6 +134,90 @@ CSV_COLUMNS: list[str] = [
     "dex_url",
 ]
 
+def _fmt_price(v: float | None) -> str:
+    if v is None:
+        return "n/a"
+    if v >= 1:
+        return f"${v:,.4f}"
+    return f"${v:.10f}".rstrip("0").rstrip(".") if v >= 1e-10 else f"${v:.3e}"
+
+
+def _fmt_money(v: float | None) -> str:
+    if v is None:
+        return "n/a"
+    for div, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(v) >= div:
+            return f"${v / div:.1f}{suffix}"
+    return f"${v:,.0f}"
+
+
+def _fmt_ts(ts: str | None) -> str:
+    if not ts:
+        return "n/a"
+    try:
+        return datetime.fromisoformat(ts).strftime("%Y-%m-%d %H:%M UTC")
+    except ValueError:
+        return ts
+
+
+_RESULT_LABEL = {
+    Outcome.POSITIVE.value: "UP",
+    Outcome.NEGATIVE.value: "DOWN",
+    Outcome.NEUTRAL.value: "NEUTRAL",
+    Outcome.PENDING.value: "PENDING",
+}
+
+
+def render_text_report(records: list["SignalRecord"], now: datetime | None = None) -> str:
+    """Plain-text report of all signals, newest first, with a summary header.
+
+    Pure function (no I/O) so it can be unit-tested and reused.
+    """
+    now = now or utc_now()
+    counts = {o.value: 0 for o in Outcome}
+    for r in records:
+        counts[r.outcome] = counts.get(r.outcome, 0) + 1
+    resolved = counts["POSITIVE"] + counts["NEGATIVE"] + counts["NEUTRAL"]
+    win = f"{100 * counts['POSITIVE'] / resolved:.0f}%" if resolved else "n/a"
+    line = "=" * 78
+
+    out = [
+        "TWT-MEME-ENGINE  SIGNAL LOG",
+        f"Last updated: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}",
+        f"Total {len(records)} | UP {counts['POSITIVE']} | DOWN {counts['NEGATIVE']} | "
+        f"NEUTRAL {counts['NEUTRAL']} | PENDING {counts['PENDING']} | Win rate {win}",
+        line,
+    ]
+    if not records:
+        out += ["", "No signals recorded yet."]
+    for r in sorted(records, key=lambda x: x.id, reverse=True):
+        label = _RESULT_LABEL.get(r.outcome, r.outcome)
+        if r.outcome == Outcome.PENDING.value:
+            result = "PENDING (waiting for evaluation)"
+        else:
+            pct = f"{r.price_change_pct:+.2f}%" if r.price_change_pct is not None else "n/a"
+            result = (f"{label} {pct}  (price {_fmt_price(r.eval_price_usd)} "
+                      f"at {_fmt_ts(r.evaluation_timestamp)})")
+            if r.notes:
+                result += f"  [{r.notes}]"
+        detected = "Direct CA" if r.detection_type == "DIRECT_CA" else "Ticker match"
+        tweet = " ".join(r.tweet_text.split())
+        if len(tweet) > 200:
+            tweet = tweet[:199] + "..."
+        out += [
+            "",
+            f"#{r.id}  {_fmt_ts(r.timestamp)}  @{r.influencer_handle}  "
+            f"${r.token_symbol} ({r.chain_id or '?'})  {detected}",
+            f"    CA:        {r.contract_address}",
+            f"    Entry:     {_fmt_price(r.entry_price_usd)}   Liquidity: {_fmt_money(r.liquidity_usd)}",
+            f"    Result:    {result}",
+            f"    Tweet:     https://x.com/{r.influencer_handle}/status/{r.tweet_id}",
+            f"    Text:      {tweet}",
+            f"    Chart:     {r.dex_url or 'n/a'}",
+        ]
+    return "\n".join(out) + "\n"
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,9 +256,12 @@ class SignalTracker:
     """Async-friendly SQLite + CSV signal store."""
 
     def __init__(self, db_path: str | Path = "data/signals.db",
-                 csv_path: str | Path = "data/signals.csv") -> None:
+                 csv_path: str | Path = "data/signals.csv",
+                 txt_path: str | Path | None = None) -> None:
         self.db_path = Path(db_path)
         self.csv_path = Path(csv_path)
+        # Optional human-readable report, rewritten after every change.
+        self.txt_path = Path(txt_path) if txt_path else None
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.csv_path.parent.mkdir(parents=True, exist_ok=True)
         # check_same_thread=False: we access the connection from worker
@@ -224,6 +311,23 @@ class SignalTracker:
         return {k: ("" if data.get(k) is None else data.get(k)) for k in CSV_COLUMNS}
 
     # ------------------------------------------------------------------ #
+    # Human-readable text report
+    # ------------------------------------------------------------------ #
+    def _write_txt_sync(self) -> None:
+        """Rewrite ``txt_path`` (newest signal first). Never raises."""
+        if not self.txt_path:
+            return
+        try:
+            report = render_text_report(self._all_sync())
+            # Write to a temp file then rename, so a reader (e.g. the laptop
+            # sync script) never sees a half-written file.
+            tmp = self.txt_path.with_suffix(self.txt_path.suffix + ".tmp")
+            tmp.write_text(report, encoding="utf-8")
+            tmp.replace(self.txt_path)
+        except OSError:
+            pass  # the report is a convenience; never break signal recording
+
+    # ------------------------------------------------------------------ #
     # Sync implementations (run inside worker thread)
     # ------------------------------------------------------------------ #
     @staticmethod
@@ -252,6 +356,7 @@ class SignalTracker:
         rec = self._get_sync(int(cur.lastrowid))
         assert rec is not None
         self._append_csv("SIGNAL", rec)
+        self._write_txt_sync()
         return rec
 
     def _pending_sync(self, cutoff_iso: str) -> list[SignalRecord]:
@@ -273,6 +378,7 @@ class SignalTracker:
         rec = self._get_sync(signal_id)
         if rec is not None and rec.outcome == outcome.value:
             self._append_csv("EVALUATED", rec)
+            self._write_txt_sync()
         return rec
 
     def _bump_attempts_sync(self, signal_id: int, note: str | None) -> int:

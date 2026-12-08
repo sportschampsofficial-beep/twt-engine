@@ -62,6 +62,7 @@ evaluator:
 storage:
   db_path: data/signals.db
   csv_path: data/signals.csv
+  txt_path: data/signals.txt         # human-readable report (synced to your laptop); empty disables
 
 engine:
   worker_count: 3                    # concurrent tweet-processing workers

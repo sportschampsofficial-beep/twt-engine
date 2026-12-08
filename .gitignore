@@ -5,3 +5,5 @@ __pycache__/
 data/*.db
 data/*.db-*
 .venv/
+data/signals.txt
+data/*.tmp

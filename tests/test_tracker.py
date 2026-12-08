@@ -228,3 +228,30 @@ async def test_evaluator_dead_token_negative(tracker):
     assert resolved[0].outcome == "NEGATIVE"
     assert resolved[0].price_change_pct == -100.0
     assert resolved[0].notes == "no_pairs"
+
+
+# --------------------------------------------------------------------------- #
+# Human-readable text report
+# --------------------------------------------------------------------------- #
+async def test_text_report_written_and_updated(tmp_path):
+    from src.storage.tracker import render_text_report
+
+    txt = tmp_path / "signals.txt"
+    t = SignalTracker(tmp_path / "r.db", tmp_path / "r.csv", txt)
+    try:
+        a = await t.record_signal(make_signal("1", price=0.0000123))
+        report = txt.read_text(encoding="utf-8")
+        assert "PENDING" in report and SOL_CA in report and "Total 1" in report
+        assert "https://x.com/alpha/status/1" in report
+
+        await t.record_signal(make_signal("2", ca="SecondCA", price=1.0))
+        await t.evaluate_signal(a, 0.0000150)
+        report = txt.read_text(encoding="utf-8")
+        assert "UP +21.95%" in report
+        assert "Win rate 100%" in report
+        # Newest signal first.
+        assert report.index("#2 ") < report.index("#1 ")
+        assert not (tmp_path / "signals.txt.tmp").exists()
+    finally:
+        t.close()
+    assert "No signals recorded yet." in render_text_report([])
